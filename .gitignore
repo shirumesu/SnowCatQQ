@@ -13,3 +13,7 @@ scripts/standalone/standalone-run.log
 packages/snowcat-test/.selftest-config/
 packages/snowcat-develop/napcat/
 packages/napcat-shell/
+
+# docker 运行时
+docker/linuxqq.deb
+docker/data/

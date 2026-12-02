@@ -1,0 +1,17 @@
+# docker compose -f docker/compose.yaml up -d --build
+# WebUI: http://127.0.0.1:6099/webui  (token: docker/data/snowcat/config/webui.json)
+# To reach a bot framework on the host, add a reverse WebSocket client in the WebUI
+# pointing at ws://host.docker.internal:<port>.
+services:
+  snowcat:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    restart: unless-stopped
+    environment:
+      ACCOUNT: ${ACCOUNT:-}
+    ports:
+      - "127.0.0.1:6099:6099"
+    volumes:
+      - ./data/snowcat:/data
+      - ./data/qq:/home/snowcat/.config/QQ
