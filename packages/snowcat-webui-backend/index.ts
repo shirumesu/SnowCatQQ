@@ -5,7 +5,7 @@
 import express from 'express';
 import type { WebUiConfigType } from './src/types';
 import { createServer } from 'http';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { createServer as createHttpsServer } from 'https';
 import { SnowCatPathWrapper } from 'snowcat-common/src/path';
 import { WebUiConfigWrapper } from '@/snowcat-webui-backend/src/helper/config';
@@ -47,9 +47,6 @@ export let webUiLogger: ILogWrapper | null = null;
 const MAX_PORT_TRY = 100;
 
 export let webUiRuntimePort = 6099;
-// 全局变量：存储需要在QQ登录成功后发送的新token
-export let pendingTokenToSend: string | null = null;
-
 /**
  * 存储WebUI启动时的初始token，用于鉴权
  * - 无论是否在运行时修改密码，都应该使用此token进行鉴权
@@ -66,11 +63,7 @@ export function getInitialWebUiToken (): string {
   return initialWebUiToken;
 }
 
-export function setPendingTokenToSend (token: string | null) {
-  pendingTokenToSend = token;
-}
-
-export async function InitPort (parsedConfig: WebUiConfigType): Promise<[string, number, string]> {
+export async function InitPort (parsedConfig: WebUiConfigType): Promise<[string, number]> {
   try {
     await tryUseHost(parsedConfig.host);
     const preferredPort = parseInt(process.env['NAPCAT_WEBUI_PREFERRED_PORT'] || '', 10);
@@ -86,10 +79,10 @@ export async function InitPort (parsedConfig: WebUiConfigType): Promise<[string,
       port = await tryUsePort(parsedConfig.port, parsedConfig.host);
     }
 
-    return [parsedConfig.host, port, parsedConfig.token];
+    return [parsedConfig.host, port];
   } catch (error) {
     console.log('host或port不可用', error);
-    return ['', 0, randomUUID()];
+    return ['', 0];
   }
 }
 
@@ -127,17 +120,13 @@ export async function InitWebUi (logger: ILogWrapper, pathWrapper: SnowCatPathWr
   // 优先使用环境变量覆盖 Token
   if (process.env['NAPCAT_WEBUI_SECRET_KEY'] && config.token !== process.env['NAPCAT_WEBUI_SECRET_KEY']) {
     await WebUiConfig.UpdateWebUIConfig({ token: process.env['NAPCAT_WEBUI_SECRET_KEY'] });
-    logger.log(`[SnowCat] [WebUi] 检测到环境变量配置，已更新 WebUI Token 为 ${process.env['NAPCAT_WEBUI_SECRET_KEY']}`);
+    logger.log('[SnowCat] [WebUi] 已使用环境变量 NAPCAT_WEBUI_SECRET_KEY 作为 WebUI Token');
     config = await WebUiConfig.GetWebUIConfig();
   } else if (config.token === 'napcat' || !config.token) {
     // 只有没设置环境变量，且是默认密码时，才生成随机密码
     const randomToken = getRandomToken(8);
     await WebUiConfig.UpdateWebUIConfig({ token: randomToken });
-    logger.log('[SnowCat] [WebUi] 检测到默认密码，已自动更新为安全密码');
-
-    // 存储token到全局变量，等待QQ登录成功后发送
-    setPendingTokenToSend(randomToken);
-    logger.log('[SnowCat] [WebUi] 新密码将在QQ登录成功后发送给用户');
+    logger.log('[SnowCat] [WebUi] 检测到默认密码，已自动更新为随机 Token');
 
     // 重新获取更新后的配置
     config = await WebUiConfig.GetWebUIConfig();
@@ -146,7 +135,7 @@ export async function InitWebUi (logger: ILogWrapper, pathWrapper: SnowCatPathWr
   // 存储启动时的初始token用于鉴权
   setInitialWebUiToken(config.token);
 
-  const [host, port, token] = await InitPort(config);
+  const [host, port] = await InitPort(config);
   webUiRuntimePort = port;
   if (port === 0) {
     logger.log('[SnowCat] [WebUi] Current WebUi is not run.');
@@ -506,16 +495,12 @@ export async function InitWebUi (logger: ILogWrapper, pathWrapper: SnowCatPathWr
   });
 
   // ------------启动服务------------
+  // Token 只落在本机配置文件里，不进日志（日志会被持久化、推送到 WebUI、被用户贴进 issue）
   server.listen(port, host, async () => {
-    const searchParams = { token };
-    logger.log(`[SnowCat] [WebUi] WebUi Token: ${token}`);
-    logger.log(
-      `[SnowCat] [WebUi] WebUi User Panel Url: ${createUrl('127.0.0.1', port.toString(), '/webui', searchParams)}`
-    );
-    if (host !== '') {
-      logger.log(
-        `[SnowCat] [WebUi] WebUi User Panel Url: ${createUrl(host, port.toString(), '/webui', searchParams)}`
-      );
+    logger.log(`[SnowCat] [WebUi] WebUi Token 保存在: ${resolve(pathWrapper.configPath, 'webui.json')}`);
+    logger.log(`[SnowCat] [WebUi] WebUi User Panel Url: ${createUrl('127.0.0.1', port.toString(), '/webui')}`);
+    if (host !== '' && host !== '127.0.0.1') {
+      logger.log(`[SnowCat] [WebUi] WebUi User Panel Url: ${createUrl(host, port.toString(), '/webui')}`);
     }
   });
 

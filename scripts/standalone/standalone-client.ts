@@ -62,15 +62,13 @@ const qqApiProxy = new Proxy({}, {
 });
 
 // InitOneBot 启动链上有几处会先跑的 API 调用（非动作路径），独立模式下用
-// 可完成的桩替身：getUserDetailInfo（取昵称）、sendMsg（WebUI token 提示，
-// 独立模式没有 pendingToken 所以不会走）、registerParseGroupReactEventByCore。
+// 可完成的桩替身：getUserDetailInfo（取昵称）、registerParseGroupReactEventByCore。
 const core: any = {
   selfInfo,
   context: { logger },
   eventWrapper: { on: () => {}, emit: () => {}, off: () => {} },
   apis: {
     UserApi: { getUserDetailInfo: () => Promise.resolve({ nick: SELF_NICK }) },
-    MsgApi: { sendMsg: () => Promise.resolve(null) },
     GroupApi: { registerParseGroupReactEventByCore: () => Promise.resolve() },
   },
 };

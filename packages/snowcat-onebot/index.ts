@@ -13,11 +13,8 @@ import {
   SendStatusType,
   NTMsgType,
   MessageElement,
-  ElementType,
-  NTMsgAtType,
 } from 'snowcat-core';
 import { OB11ConfigLoader } from '@/snowcat-onebot/config';
-import { pendingTokenToSend } from 'snowcat-webui-backend/index';
 import {
   OB11HttpClientAdapter,
   OB11WebSocketClientAdapter,
@@ -218,7 +215,7 @@ export class NapCatOneBot11Adapter {
    * 第二段：登录态消费（壳层相关，需要 QQ 登录）。
    *
    * 只负责登录成功后的一次性收尾：拉昵称刷新日志身份、
-   * WebUI 强改 token 走私信通知、QQ 版本与登录信息写入 WebUI 运行时、
+   * QQ 版本与登录信息写入 WebUI 运行时、
    * 群反应表情解析注册。
    * 无登录态（standalone）时不要调用这一段。
    */
@@ -227,38 +224,9 @@ export class NapCatOneBot11Adapter {
     // getUserDetailInfo 属于 QQ API 域，必须等登录态就绪后才有意义；
     // 失败只记日志不中断（昵称拉不到不影响网络层服务）。
     this.core.apis.UserApi.getUserDetailInfo(selfInfo.uid, false)
-      .then(async (user) => {
+      .then((user) => {
         selfInfo.nick = user.nick;
         this.context.logger.setLogSelfInfo(selfInfo);
-
-        // 检查是否有待发送的token
-        if (pendingTokenToSend) {
-          this.context.logger.log('[SnowCat] [OneBot] 🔐 检测到待发送的WebUI Token，开始发送');
-          try {
-            await this.core.apis.MsgApi.sendMsg(
-              { chatType: ChatType.KCHATTYPEC2C, peerUid: selfInfo.uid, guildId: '' },
-              [{
-                elementType: ElementType.TEXT,
-                elementId: '',
-                textElement: {
-                  content:
-                    '[SnowCat] 温馨提示:\n' +
-                    'WebUI密码为默认密码，已进行强制修改\n' +
-                    '新密码: ' + pendingTokenToSend,
-                  atType: NTMsgAtType.ATTYPEUNKNOWN,
-                  atUid: '',
-                  atTinyId: '',
-                  atNtUid: '',
-                },
-              }],
-              5000
-            );
-            this.context.logger.log('[SnowCat] [OneBot] ✅ WebUI Token 消息发送成功');
-          } catch (error) {
-            this.context.logger.logError('[SnowCat] [OneBot] ❌ WebUI Token 消息发送失败:', error);
-          }
-        }
-
         WebUiDataRuntime.getQQLoginCallback()(true);
       })
       .catch(e => this.context.logger.logError(e));
