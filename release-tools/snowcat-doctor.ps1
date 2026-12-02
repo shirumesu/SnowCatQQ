@@ -1,7 +1,7 @@
 ﻿# SnowCat 雪猫 · 注入体检器
 #
 # 用途：不启动 QQ，只读检查"为什么插件没加载"。
-# 用法：.\snowcat-doctor.ps1 -NapcatDir D:\SnowCat.Portable\SnowCat.9.9.37-54395.Shell
+# 用法：.\snowcat-doctor.ps1 -NapcatDir <便携QQ目录，如 .\SnowCat.Portable\SnowCat.9.9.37-54395.Shell>
 #
 # 检查项：
 #   ① 目录结构（扁平 / versions 分包）
@@ -11,7 +11,8 @@
 #   ⑤ 运行时状态（QQ 进程 / 6099 端口）
 
 param(
-  [string]$NapcatDir = 'D:\SnowCat.Portable\SnowCat.9.9.37-54395.Shell'
+  [Parameter(Mandatory = $true)]
+  [string]$NapcatDir
 )
 
 $ErrorActionPreference = 'Continue'
@@ -39,7 +40,7 @@ if ($layout -eq 'versions') {
   $cfg = Join-Path $versionsDir 'config.json'
   $cur = $null
   if (Test-Path $cfg) {
-    try { $cur = (Get-Content $cfg -Raw | ConvertFrom-Json).curVersion } catch {}
+    try { $cur = (Get-Content $cfg -Raw -Encoding UTF8 | ConvertFrom-Json).curVersion } catch {}
   }
   $cands = @()
   if ($cur) { $cands += (Join-Path $versionsDir "$cur\resources\app") }
@@ -57,7 +58,7 @@ if ($layout -eq 'versions') {
 if ($pkgPath) {
   Line 'OK' "入口: $pkgPath" Green
   try {
-    $pkg = Get-Content $pkgPath -Raw | ConvertFrom-Json
+    $pkg = Get-Content $pkgPath -Raw -Encoding UTF8 | ConvertFrom-Json
     Line '..' ("  version = {0}" -f $pkg.version) Gray
     if ($pkg.main -match 'loadNapCat') {
       Line 'OK' ("  main    = {0}  ← 已被接管" -f $pkg.main) Green
@@ -83,7 +84,7 @@ foreach ($l in $loadCandidates) {
   if (Test-Path $l) { $foundLoad = $l; break }
 }
 if ($foundLoad) {
-  $body = Get-Content $foundLoad -Raw
+  $body = Get-Content $foundLoad -Raw -Encoding UTF8
   Line 'OK' "loadNapCat.js: $foundLoad" Green
   if ($body -match 'napcat\.mjs') {
     Line 'OK' '  指向 napcat.mjs' Green
@@ -101,7 +102,7 @@ if ($foundLoad) {
 $marks = Get-ChildItem $NapcatDir -Filter 'LOADMARK*.txt' -ErrorAction SilentlyContinue
 if ($marks) {
   foreach ($m in $marks) {
-    Line 'OK' ("注入痕迹: {0} → {1}" -f $m.Name, (Get-Content $m.FullName -Raw).Trim()) Green
+    Line 'OK' ("注入痕迹: {0} → {1}" -f $m.Name, (Get-Content $m.FullName -Raw -Encoding UTF8).Trim()) Green
   }
 } else {
   Line '!!' '未发现 LOADMARK —— 说明 loadNapCat.js 从未被执行' Yellow

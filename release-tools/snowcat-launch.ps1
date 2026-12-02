@@ -57,10 +57,10 @@ function Find-QQInstall {
     if (Test-Path $p) { return @{ Path = $p; Source = 'common-path' } }
   }
 
-  # 3) OneKey 便携包（常见盘符逐个探，不再写死个人机器盘）
+  # 3) OneKey 便携包（逐个探本机文件系统盘的根目录）
   $onekey = $null
-  foreach ($drive in @('D:', 'C:', 'E:')) {
-    $onekey = Get-ChildItem "${drive}\NapCat.Shell.Windows.OneKey\*\QQ.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+  foreach ($drive in (Get-PSDrive -PSProvider FileSystem)) {
+    $onekey = Get-ChildItem (Join-Path $drive.Root 'NapCat.Shell.Windows.OneKey\*\QQ.exe') -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($onekey) { break }
   }
   if ($onekey) { return @{ Path = $onekey.FullName; Source = 'onekey-portable' } }
@@ -79,7 +79,7 @@ function Get-QQRealVersion {
   if (Test-Path $versions) {
     $app = Get-ChildItem $versions -Directory | ForEach-Object {
       $pj = Join-Path $_.FullName 'resources\app\package.json'
-      if (Test-Path $pj) { Get-Content $pj -Raw | ConvertFrom-Json }
+      if (Test-Path $pj) { Get-Content $pj -Raw -Encoding UTF8 | ConvertFrom-Json }
     } | Sort-Object { [version]($_.version -replace '-.*', '') } -Descending | Select-Object -First 1
     if ($app) {
       return @{ version = $app.version; json = $app; dir = $root }
@@ -161,7 +161,7 @@ if (Test-Path $versionsDir) {
   $cfgPath = Join-Path $versionsDir 'config.json'
   if (Test-Path $cfgPath) {
     try {
-      $cur = (Get-Content $cfgPath -Raw | ConvertFrom-Json).curVersion
+      $cur = (Get-Content $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json).curVersion
       if ($cur) { $candidates += (Join-Path $versionsDir "$cur\resources\app") }
     } catch {}
   }

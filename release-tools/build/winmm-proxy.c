@@ -13,6 +13,7 @@ __declspec(dllimport) BOOL __stdcall CloseHandle(HANDLE);
 __declspec(dllimport) DWORD __stdcall GetTickCount(void);
 __declspec(dllimport) void __stdcall Sleep(DWORD);
 __declspec(dllimport) DWORD __stdcall GetCurrentProcessId(void);
+__declspec(dllimport) DWORD __stdcall GetModuleFileNameW(void*, unsigned short*, DWORD);
 
 /* -nostdlib 需要 */
 unsigned int _tls_index = 0;
@@ -147,8 +148,15 @@ __attribute__((naked)) void sc_waveOutWrite(void) {
 static int g_inited = 0;
 static void* g_real = 0;
 
+/* 日志写到 QQ.exe 同目录的 winmm-proxy.txt（-nostdlib，手工拼路径） */
 static void appendLog(const char* msg, unsigned long len) {
-    HANDLE f = CreateFileW(L"D:\\SnowCat.Portable\\winmm-proxy.txt",
+    static const unsigned short name[] = L"winmm-proxy.txt";
+    unsigned short path[520];
+    DWORD n = GetModuleFileNameW(0, path, 520 - 16);
+    if (n == 0) return;
+    while (n > 0 && path[n - 1] != '\\') n--;
+    for (DWORD i = 0; i < sizeof(name) / sizeof(name[0]); i++) path[n + i] = name[i];
+    HANDLE f = CreateFileW(path,
                            (DWORD)0x40000000 /*GENERIC_WRITE*/, 3 /*FILE_SHARE_READ|WRITE*/,
                            0, 4 /*OPEN_ALWAYS*/, 0x80, 0);
     if (f != (HANDLE)-1 && f) {

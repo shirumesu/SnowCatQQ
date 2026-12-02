@@ -4,19 +4,25 @@
 # 支持：本地安装包路径 / 官网直链自动下载（走 pcConfig.json 抓最新 x64 包）。
 # 产物：<OutDir>\SnowCat.<ver>.Shell\ = QQ.exe + dll + versions\<ver>\ 完整运行时。
 # 用法:
-#   .\snowcat-qq-unpack.ps1 -Installer "D:\Downloads\QQ_9.9.37_261103_x64_01.exe"
+#   .\snowcat-qq-unpack.ps1 -Installer "$env:USERPROFILE\Downloads\QQ_9.9.37_261103_x64_01.exe"
 #   .\snowcat-qq-unpack.ps1 -FromOfficial                    # 自动抓最新直链下载+解包
-#   .\snowcat-qq-unpack.ps1 -Installer xxx.exe -OutDir D:\SnowCat.Portable
+#   .\snowcat-qq-unpack.ps1 -Installer xxx.exe -OutDir <输出目录>   # 默认 .\SnowCat.Portable
+#   需要代理时加 -Proxy http://127.0.0.1:7890
 # 2026-11-12 成件（9.9.37-54395 实弹验证）
 
 param(
   [string]$Installer = '',
   [switch]$FromOfficial,
-  [string]$OutDir = 'D:\SnowCat.Portable',
-  [string]$Proxy = 'http://127.0.0.1:7890'
+  [string]$OutDir = 'SnowCat.Portable',
+  [string]$Proxy = ''
 )
 
 $ErrorActionPreference = 'Stop'
+# 相对路径按当前目录解析成绝对路径（[IO.File] 等 .NET API 不认 PowerShell 的当前目录）
+$OutDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir)
+# 只有显式给了 -Proxy 才走代理
+$Net = @{}
+if ($Proxy) { $Net.Proxy = $Proxy }
 Write-Host '== SnowCat 雪猫 QQ 解包器 ==' -ForegroundColor Cyan
 
 function Get-SevenZip {
@@ -32,7 +38,7 @@ function Get-SevenZip {
 function Get-OfficialUrl {
   # 官网下载配置（cdn-go pcConfig.json）→ Windows x64 直链
   try {
-    $cfg = (Invoke-WebRequest -Uri 'https://qq-web.cdn-go.cn/im.qq.com_new/latest/rainbow/pcConfig.json' -UseBasicParsing -Proxy $Proxy -TimeoutSec 30).Content | ConvertFrom-Json
+    $cfg = (Invoke-WebRequest -Uri 'https://qq-web.cdn-go.cn/im.qq.com_new/latest/rainbow/pcConfig.json' -UseBasicParsing @Net -TimeoutSec 30).Content | ConvertFrom-Json
     if ($cfg.Windows.ntDownloadX64Url) { return $cfg.Windows.ntDownloadX64Url }
     if ($cfg.Windows.ntDownloadUrl) { return $cfg.Windows.ntDownloadUrl }
   } catch {}
@@ -59,7 +65,7 @@ function Convert-ToPortable {
   $verName = 'unknown'
   $pkgJson = Get-ChildItem $root -Recurse -Filter 'package.json' -Depth 4 | Where-Object { $_.FullName -match 'versions.*resources.app' } | Select-Object -First 1
   if ($pkgJson) {
-    try { $verName = ($pkgJson | Get-Content -Raw | ConvertFrom-Json).version } catch {}
+    try { $verName = ($pkgJson | Get-Content -Raw -Encoding UTF8 | ConvertFrom-Json).version } catch {}
   }
   if ($verName -eq 'unknown') { $verName = (Get-Item $qqExe).VersionInfo.ProductVersion }
 
@@ -74,7 +80,7 @@ function Convert-ToPortable {
     source = $InstallerExe
     qq_version = $verName
     structure = 'OneKey-compatible portable'
-    note = 'SnowCat 雪猫解包器产物；注入用 snowcat-launch.ps1'
+    note = 'SnowCat 雪猫解包器产物；9.9.37+ 用 build\snowcat-run.ps1 启动'
   }
   $metaJson = $meta | ConvertTo-Json
   [IO.File]::WriteAllText((Join-Path $dest 'snowcat-portable.json'), $metaJson, (New-Object System.Text.UTF8Encoding($false)))
@@ -83,7 +89,7 @@ function Convert-ToPortable {
   Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
 
   Write-Host "[✓] 完成: $dest (QQ $verName)" -ForegroundColor Cyan
-  Write-Host "注入: powershell -File snowcat-launch.ps1 -QQPath `"$dest\QQ.exe`"" -ForegroundColor Gray
+  Write-Host "启动: powershell -File build\snowcat-run.ps1 -Shell `"$dest`"" -ForegroundColor Gray
 }
 
 if ($FromOfficial) {
@@ -93,9 +99,9 @@ if ($FromOfficial) {
   $pkg = Join-Path $env:TEMP 'snowcat-qq-latest.exe'
   Write-Host '[下载] 走浏览器线或代理（qqdl CDN 可能拒脚本 UA，失败时用真浏览器下载后 -Installer 指定）…' -ForegroundColor Yellow
   try {
-    Invoke-WebRequest -Uri $url -OutFile $pkg -Proxy $Proxy -TimeoutSec 1800 -UserAgent 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/126'
+    Invoke-WebRequest -Uri $url -OutFile $pkg @Net -TimeoutSec 1800 -UserAgent 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/126'
   } catch {
-    Write-Host "[X] 代理下载失败: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "[X] 下载失败: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host '    官网 CDN 对脚本流量 403 时：用真浏览器打开 https://im.qq.com/index/#/windows 点「Windows 64位 版下载」，完成后 -Installer 指定文件' -ForegroundColor Yellow
     exit 1
   }
@@ -105,7 +111,7 @@ if ($FromOfficial) {
   Convert-ToPortable -InstallerExe $Installer -Out $OutDir
 } else {
   Write-Host '用法:'
-  Write-Host '  本地包解包:  .\snowcat-qq-unpack.ps1 -Installer "D:\...\QQ_9.9.37_261103_x64_01.exe"'
-  Write-Host '  官网全自动:  .\snowcat-qq-unpack.ps1 -FromOfficial'
-  Write-Host '  输出目录:    -OutDir D:\SnowCat.Portable'
+  Write-Host '  本地包解包:  .\snowcat-qq-unpack.ps1 -Installer <安装包路径，如 QQ_9.9.37_261103_x64_01.exe>'
+  Write-Host '  官网全自动:  .\snowcat-qq-unpack.ps1 -FromOfficial [-Proxy http://127.0.0.1:7890]'
+  Write-Host "  输出目录:    -OutDir <目录>（当前: $OutDir）"
 }

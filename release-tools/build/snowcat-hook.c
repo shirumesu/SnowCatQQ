@@ -4,7 +4,7 @@
  * 目的：搞清楚 QQ 9.9.37 到底是谁、在什么时机读取 resources\app\package.json，
  * 以及读取走的是 kernel32!CreateFileW 还是 ntdll!NtCreateFile（NT 层）。
  *
- * 只记录，不改内容。结果写到 D:\SnowCat.Portable\hook-trace.txt
+ * 只记录，不改内容。结果写到 QQ.exe 同目录的 hook-trace.txt
  */
 #include <windows.h>
 #include <winternl.h>
@@ -12,7 +12,7 @@
 #include <wchar.h>
 #include "MinHook.h"
 
-#define TRACE_PATH L"D:\\SnowCat.Portable\\hook-trace.txt"
+static wchar_t g_tracePath[MAX_PATH];   /* buildSubstitutes() 里按 QQ 目录生成 */
 
 static HANDLE (WINAPI *origCreateFileW)(LPCWSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE) = NULL;
 static NTSTATUS (NTAPI *origNtOpenFile)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, PIO_STATUS_BLOCK, ULONG, ULONG) = NULL;
@@ -24,7 +24,7 @@ static volatile LONG g_subsReady = 0;
 
 static void trace(const wchar_t* api, const wchar_t* path) {
     EnterCriticalSection(&g_lock);
-    HANDLE h = CreateFileW(TRACE_PATH, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+    HANDLE h = CreateFileW(g_tracePath, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
                            NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (h != INVALID_HANDLE_VALUE) {
         char buf[2048];
@@ -61,6 +61,7 @@ static void buildSubstitutes(void) {
     wchar_t* slash = wcsrchr(exePath, L'\\');
     if (slash) *slash = 0;
     wcscpy(g_qqDir, exePath);
+    swprintf(g_tracePath, MAX_PATH, L"%s\\hook-trace.txt", g_qqDir);
 
     // 假 package.json：优先 snowcat-fake-pkg.json（真字段+main 覆写合并版）
     wchar_t fakePath[MAX_PATH];

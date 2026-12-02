@@ -29,7 +29,7 @@ static HMODULE g_self = NULL;
 
 /* ───────────── 配置 ───────────── */
 static CRITICAL_SECTION g_lock;
-static wchar_t g_dir[MAX_PATH] = L"D:\\SnowCat.Portable\\v8dump";
+static wchar_t g_dir[MAX_PATH];   /* 抓取目录：SC_V8_DIR，缺省为 QQ.exe 同目录的 v8dump */
 static volatile LONG g_seq = 0;
 static volatile LONG g_calls = 0;
 static int g_on = 0;          /* 抓取开关（默认关，SC_V8_DUMP=1 才开） */
@@ -330,7 +330,12 @@ static DWORD WINAPI initThread(LPVOID param) {
         if (GetEnvironmentVariableW(L"SC_V8_OFF", v, 32) > 0) g_off = (int)wcstol(v, NULL, 0);
         if (GetEnvironmentVariableW(L"SC_V8_ARG", v, 32) > 0) g_arg = (int)wcstol(v, NULL, 0);
         if (GetEnvironmentVariableW(L"SC_V8_SRET", v, 32) > 0) g_sret = (v[0] != L'0');
-        GetEnvironmentVariableW(L"SC_V8_DIR", g_dir, MAX_PATH);
+        if (GetEnvironmentVariableW(L"SC_V8_DIR", g_dir, MAX_PATH) == 0) {
+            GetModuleFileNameW(NULL, g_dir, MAX_PATH);
+            wchar_t* slash = wcsrchr(g_dir, L'\\');
+            if (slash) *slash = 0;
+            wcsncat(g_dir, L"\\v8dump", MAX_PATH - wcslen(g_dir) - 1);
+        }
         GetEnvironmentVariableW(L"SC_V8_PATCH", patchPath, MAX_PATH);
         if (GetEnvironmentVariableW(L"SC_V8_MATCH", match, 128) > 0) {
             WideCharToMultiByte(CP_UTF8, 0, match, -1, g_match, sizeof(g_match), NULL, NULL);

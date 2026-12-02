@@ -13,17 +13,22 @@ param(
   [switch]$FromInstalled,
   [Parameter(ParameterSetName = 'Local')]
   [string]$SourceQQ = '',
-  [string]$OutDir = 'D:\SnowCat.Portable',
-  [string]$Proxy = 'http://127.0.0.1:7890'
+  [string]$OutDir = 'SnowCat.Portable',
+  [string]$Proxy = ''
 )
 
 $ErrorActionPreference = 'Stop'
+# 相对路径按当前目录解析成绝对路径（[IO.File] 等 .NET API 不认 PowerShell 的当前目录）
+$OutDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir)
+# 只有显式给了 -Proxy 才走代理
+$Net = @{}
+if ($Proxy) { $Net.Proxy = $Proxy }
 Write-Host '== SnowCat 雪猫便携 QQ 制作器 ==' -ForegroundColor Cyan
 
 function Get-LatestQQUrl {
   # 官网下载配置（cdn-go pcConfig.json）抓 QQNT x64 直链；备用 dldir1 页面正则
   try {
-    $cfg = (Invoke-WebRequest -Uri 'https://qq-web.cdn-go.cn/im.qq.com_new/latest/rainbow/pcConfig.json' -UseBasicParsing -Proxy $Proxy -TimeoutSec 30).Content | ConvertFrom-Json
+    $cfg = (Invoke-WebRequest -Uri 'https://qq-web.cdn-go.cn/im.qq.com_new/latest/rainbow/pcConfig.json' -UseBasicParsing @Net -TimeoutSec 30).Content | ConvertFrom-Json
     if ($cfg.Windows.ntDownloadX64Url) { return $cfg.Windows.ntDownloadX64Url }
     if ($cfg.Windows.ntDownloadUrl) { return $cfg.Windows.ntDownloadUrl }
   } catch {}
@@ -31,7 +36,7 @@ function Get-LatestQQUrl {
   $urls = @()
   foreach ($page in @('https://im.qq.com/windowsQQ/index.shtml', 'https://im.qq.com/pcqq/index.shtml')) {
     try {
-      $html = (Invoke-WebRequest -Uri $page -UseBasicParsing -Proxy $Proxy -TimeoutSec 30).Content
+      $html = (Invoke-WebRequest -Uri $page -UseBasicParsing @Net -TimeoutSec 30).Content
       $urls += [regex]::Matches($html, 'https?://dldir1\.qq\.com/[^\s"''<>]+?\.exe') | ForEach-Object { $_.Value }
     } catch {}
   }
@@ -69,14 +74,15 @@ function Convert-ToPortable {
   $verDir = Get-ChildItem (Join-Path $dest 'versions') -Directory -ErrorAction SilentlyContinue | Select-Object -First 1
   $verName = if ($verDir) { $verDir.Name } else { 'unknown' }
 
-  # 记录配方
-  @{
+  # 记录配方（UTF-8 无 BOM：PowerShell 5.1 的 Set-Content -Encoding UTF8 会写 BOM）
+  $meta = @{
     made = (Get-Date -Format 's')
     source = $InstallerExe
     qq_version = $verName
     structure = 'OneKey-compatible portable'
     note = 'SnowCat 雪猫便携制作器产物；注入用 snowcat-launch.ps1'
-  } | ConvertTo-Json | Set-Content (Join-Path $dest 'snowcat-portable.json') -Encoding UTF8
+  } | ConvertTo-Json
+  [IO.File]::WriteAllText((Join-Path $dest 'snowcat-portable.json'), $meta, (New-Object System.Text.UTF8Encoding($false)))
 
   Write-Host "[3/4] 清理暂存" -ForegroundColor Green
   Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
@@ -90,8 +96,8 @@ if ($FromOfficial) {
   if (-not $url) { throw '官网直链抓取失败，请手动到 im.qq.com 下载后走 Convert-ToPortable' }
   Write-Host "[✓] $url" -ForegroundColor Green
   $pkg = Join-Path $env:TEMP 'snowcat-qq-latest.exe'
-  Write-Host '[2/4] 下载（走代理）…' -ForegroundColor Green
-  Invoke-WebRequest -Uri $url -OutFile $pkg -Proxy $Proxy -TimeoutSec 1800 -UserAgent 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/126'
+  Write-Host '[2/4] 下载…' -ForegroundColor Green
+  Invoke-WebRequest -Uri $url -OutFile $pkg @Net -TimeoutSec 1800 -UserAgent 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/126'
   Convert-ToPortable -InstallerExe $pkg -Out $OutDir
 } elseif ($FromInstalled) {
   $qq = $SourceQQ
@@ -109,13 +115,13 @@ if ($FromOfficial) {
   Copy-Item "$qqDir\*" $dest -Recurse -Force
   $verDir = Get-ChildItem (Join-Path $dest 'versions') -Directory -ErrorAction SilentlyContinue | Select-Object -First 1
   $verName = if ($verDir) { $verDir.Name } else { 'unknown' }
-  @{ made = (Get-Date -Format 's'); source = $qq; qq_version = $verName } |
-    ConvertTo-Json | Set-Content (Join-Path $dest 'snowcat-portable.json') -Encoding UTF8
+  $meta = @{ made = (Get-Date -Format 's'); source = $qq; qq_version = $verName } | ConvertTo-Json
+  [IO.File]::WriteAllText((Join-Path $dest 'snowcat-portable.json'), $meta, (New-Object System.Text.UTF8Encoding($false)))
   Write-Host "[3/4] 完成: $dest  (QQ $verName)" -ForegroundColor Cyan
   Write-Host "[4/4] 注入: powershell -File snowcat-launch.ps1 -QQPath `"$dest\QQ.exe`"" -ForegroundColor Gray
 } else {
   Write-Host '用法:'
-  Write-Host '  官网最新包→便携:  .\snowcat-portable-maker.ps1 -FromOfficial'
+  Write-Host '  官网最新包→便携:  .\snowcat-portable-maker.ps1 -FromOfficial [-Proxy http://127.0.0.1:7890]'
   Write-Host '  已装QQ→便携:      .\snowcat-portable-maker.ps1 -FromInstalled [-SourceQQ C:\...\QQ.exe]'
-  Write-Host '  输出目录:          -OutDir D:\SnowCat.Portable'
+  Write-Host "  输出目录:          -OutDir <目录>（当前: $OutDir）"
 }

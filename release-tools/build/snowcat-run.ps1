@@ -14,20 +14,24 @@
       导致 LightQuic.dll、broadcast_ipc.dll 加载失败(193)，
       进而 wrapper.node 无法 dlopen。把它们禁用后改走系统版本。
 
+    前置：先在仓库根目录构建 napcat 运行时（产物在 packages\snowcat-shell\dist），
+          或用 -Dist 指向 CI 产出的 SnowCat.Shell 目录。
+
     用法：
-      .\snowcat-run.ps1                # 启动
-      .\snowcat-run.ps1 -Stop          # 停止
-      .\snowcat-run.ps1 -Status        # 只看状态
+      .\snowcat-run.ps1 -Shell <便携QQ目录> [-QqUin <QQ号>]   # 启动（不给 QQ 号则扫码登录）
+      .\snowcat-run.ps1 -Shell <便携QQ目录> -Stop             # 停止（只停这个目录下的 QQ）
+      .\snowcat-run.ps1 -Status                               # 只看状态
 #>
 param(
-    [string]$QqUin = '<REDACTED>',
-    [string]$Shell = 'D:\SnowCat.Portable\SnowCat.9.9.37-54395.Shell',
+    [string]$Shell = '',
+    [string]$QqUin = '',
+    [string]$Dist = (Join-Path $PSScriptRoot '..\..\packages\snowcat-shell\dist'),
     [switch]$Stop,
     [switch]$Status
 )
 
 $ErrorActionPreference = 'Stop'
-$Build = 'D:\SnowCat.Portable\tools\build'
+$Build = $PSScriptRoot
 
 function Write-Step($m) { Write-Host "[*] $m" -ForegroundColor Cyan }
 function Write-Ok($m)   { Write-Host "[+] $m" -ForegroundColor Green }
@@ -57,16 +61,15 @@ function Get-ServiceState {
     }
 }
 
+# 只停 $Shell 目录里跑起来的 QQ，不碰本机日常使用的 QQ
 function Stop-Qq {
-    Get-Process QQ -ErrorAction SilentlyContinue | Stop-Process -Force
+    $prefix = $Shell.TrimEnd('\') + '\'
+    $procs = @(Get-CimInstance Win32_Process -Filter "Name LIKE 'QQ%'" |
+        Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) })
+    if (-not $procs) { return }
+    $procs | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     Start-Sleep -Seconds 2
-}
-
-if ($Stop) {
-    Write-Step '停止 QQ'
-    Stop-Qq
-    Write-Ok '已停止'
-    return
+    Write-Ok ("已停止 {0} 个 SnowCat QQ 进程" -f $procs.Count)
 }
 
 if ($Status) {
@@ -76,8 +79,21 @@ if ($Status) {
     return
 }
 
+if (-not $Shell) { throw '请用 -Shell 指定便携 QQ 目录（snowcat-qq-unpack.ps1 产出的 SnowCat.<版本>.Shell）' }
+$Shell = (Resolve-Path $Shell).Path
+
+if ($Stop) {
+    Write-Step "停止 $Shell 下的 QQ"
+    Stop-Qq
+    return
+}
+
+if ($QqUin -and $QqUin -notmatch '^\d{5,11}$') { throw "-QqUin 不是合法 QQ 号（5-11 位数字）: $QqUin" }
+
 # ── 1. 环境自检 ──────────────────────────────────────────────
 if (-not (Test-Path (Join-Path $Shell 'QQ.exe'))) { throw "找不到 QQ.exe: $Shell" }
+if (-not (Test-Path (Join-Path $Dist 'napcat.mjs'))) { throw "找不到 napcat 运行时: $Dist（先在仓库根目录执行 pnpm build:webui; pnpm build:shell，或用 -Dist 指定）" }
+$Dist = (Resolve-Path $Dist).Path
 $app = Get-AppDir $Shell
 Write-Step "app 目录: $app"
 
@@ -92,6 +108,7 @@ foreach ($bad in 'dbghelp.dll', 'dbgeng.dll') {
 }
 
 # ── 3. 部署侧加载代理 ────────────────────────────────────────
+Stop-Qq   # 正在运行的 QQ 会占住 winmm.dll
 $srcDll = Join-Path $Build 'winmm-v8.dll'
 if (-not (Test-Path $srcDll)) { throw "缺少构建产物: $srcDll" }
 Copy-Item $srcDll (Join-Path $Shell 'winmm.dll') -Force
@@ -107,30 +124,38 @@ if (Test-Path $srcBoot) {
 }
 Write-Ok 'snowcat-boot.js 就位'
 
-# ── 5. 部署 WebUI 静态资源（缺了页面就是一片空白）───────────
-$staticDir = Join-Path $Shell 'static'
-if (-not (Test-Path (Join-Path $staticDir 'index.html'))) {
-    $srcStatic = Join-Path $Build 'static-dist'
-    if (Test-Path (Join-Path $srcStatic 'index.html')) {
-        if (Test-Path $staticDir) { Remove-Item $staticDir -Recurse -Force }
-        Copy-Item $srcStatic $staticDir -Recurse -Force
-        Write-Ok 'static/ 已部署（WebUI 前端）'
-    } else {
-        Write-Warn2 "缺少 WebUI 静态资源（$staticDir），页面会打不开"
-    }
-} else {
-    Write-Ok 'static/ 已存在'
+# ── 5. 部署 napcat 运行时（napcat.mjs + native + WebUI 静态资源）─
+# snowcat-boot.js 从 app_launcher 逐级上溯找 napcat.mjs，所以运行时放在 Shell 根目录
+foreach ($item in 'napcat.mjs', 'package.json', 'native', 'static') {
+    Copy-Item (Join-Path $Dist $item) $Shell -Recurse -Force
 }
+if (-not (Test-Path (Join-Path $Shell 'config'))) {
+    Copy-Item (Join-Path $Dist 'config') $Shell -Recurse
+}
+Write-Ok "napcat 运行时已部署（来自 $Dist）"
+
+# napcat.mjs 把 express / ws 打成了 external，需要在 Shell 目录装上
+if (-not ((Test-Path (Join-Path $Shell 'node_modules\express')) -and (Test-Path (Join-Path $Shell 'node_modules\ws')))) {
+    $npm = Get-Command npm -ErrorAction SilentlyContinue
+    if (-not $npm) { throw '未找到 npm：napcat.mjs 依赖 express / ws，请先安装 Node.js 18+' }
+    Write-Step '安装运行时依赖（express / ws）'
+    Push-Location $Shell
+    try {
+        & $npm.Source install --omit=dev --no-audit --no-fund
+        if ($LASTEXITCODE -ne 0) { throw "npm install 失败，退出码 $LASTEXITCODE" }
+    } finally { Pop-Location }
+}
+Write-Ok '运行时依赖就位（express / ws）'
 
 # ── 6. 启动 ──────────────────────────────────────────────────
-Stop-Qq
 foreach ($n in 'https_proxy','HTTPS_PROXY','http_proxy','HTTP_PROXY') {
     Remove-Item "Env:$n" -ErrorAction SilentlyContinue
 }
 Remove-Item (Join-Path $Shell 'nc-boot.log') -ErrorAction SilentlyContinue
 
-Write-Step "启动 QQ（账号 $QqUin）"
-$qqArgs = @("--enable-logging")
+Write-Step $(if ($QqUin) { "启动 QQ（快速登录 $QqUin）" } else { '启动 QQ（扫码登录）' })
+# --disable-gpu：机器人宿主常是无独显的 VM / 远程桌面，GPU 进程反复崩溃时 Chromium 会直接退出整个 QQ
+$qqArgs = @('--enable-logging', '--disable-gpu')
 if ($QqUin) { $qqArgs += @("-q", $QqUin) }
 Start-Process -FilePath (Join-Path $Shell 'QQ.exe') -ArgumentList $qqArgs -WorkingDirectory $Shell
 
@@ -149,12 +174,13 @@ $bootLog = Join-Path $Shell 'nc-boot.log'
 if (Test-Path $bootLog) {
     Write-Host ''
     Write-Step '注入日志：'
-    Get-Content $bootLog | ForEach-Object { Write-Host "    $_" -ForegroundColor DarkGray }
+    Get-Content $bootLog -Encoding UTF8 | ForEach-Object { Write-Host "    $_" -ForegroundColor DarkGray }
 }
 
 Write-Host ''
 if ($ok) {
     Write-Ok 'SnowCat WebUI 已就绪 → http://127.0.0.1:6099/webui/'
+    Write-Host ("    WebUI Token 见 {0}" -f (Join-Path $Shell 'config\webui.json'))
 } else {
     Write-Err2 'WebUI 未在 45 秒内就绪'
     Write-Warn2 '排查顺序：1) 看上面注入日志  2) QQ 是否被安全软件拦截  3) 是否 dbghelp.dll 又出现了'
