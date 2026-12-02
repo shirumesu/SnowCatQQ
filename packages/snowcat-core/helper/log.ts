@@ -2,7 +2,7 @@ import winston, { format, transports } from 'winston';
 import { truncateString } from 'snowcat-common/src/helper';
 import path from 'node:path';
 import fs from 'node:fs/promises';
-import { NTMsgAtType, ChatType, ElementType, MessageElement, RawMessage, SelfInfo } from '@/snowcat-core/index';
+import { NTMsgAtType, ChatType, ElementType, MessageElement, RawMessage, SelfInfo, isForwardPlaceholderUin } from '@/snowcat-core/index';
 import { ILogWrapper } from 'snowcat-common/src/log-interface';
 import EventEmitter from 'node:events';
 
@@ -336,16 +336,9 @@ function textElementToText (textElement: any): string {
   return '';
 }
 
-// 历史: 同 onebot/api/msg.ts 的特定会话特殊处理, 改为可配置数组, 默认空=不跳过。
-// 如需旧行为: NAPCAT_SPECIAL_PEER_UINS='<REDACTED>,<REDACTED>'
-const SPECIAL_PEER_UINS: string[] = (process.env['NAPCAT_SPECIAL_PEER_UINS'] ?? '')
-  .split(',')
-  .map(s => s.trim())
-  .filter(s => /^\d+$/.test(s));
-
 function replyElementToText (replyElement: any, msg: RawMessage, recursiveLevel: number): string {
   const recordMsgOrNull = msg.records.find((record) => replyElement.sourceMsgIdInRecords === record.msgId);
-  return `[回复消息 ${recordMsgOrNull && !SPECIAL_PEER_UINS.includes(recordMsgOrNull.peerUin)
+  return `[回复消息 ${recordMsgOrNull && !isForwardPlaceholderUin(recordMsgOrNull.peerUin)
     ? rawMessageToText(recordMsgOrNull, recursiveLevel + 1)
     : `未找到消息记录 (MsgId = ${replyElement.sourceMsgIdInRecords})`
     }]`;
