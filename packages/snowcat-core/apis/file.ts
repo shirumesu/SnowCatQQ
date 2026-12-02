@@ -12,7 +12,6 @@ import fs from 'fs';
 import fsPromises from 'fs/promises';
 import { InstanceContext, SnowCatCore, SearchResultItem } from '@/snowcat-core/index';
 import { fileTypeFromFile } from 'file-type';
-import { RkeyManager } from '@/snowcat-core/helper/rkey';
 import { calculateFileMD5 } from 'snowcat-common/src/file';
 import { rkeyDataType } from '../types/file';
 import { NapProtoMsg } from 'snowcat-protobuf';
@@ -21,7 +20,6 @@ import { FileId } from '../packet/transformer/proto/misc/fileid';
 export class NTQQFileApi {
   context: InstanceContext;
   core: SnowCatCore;
-  rkeyManager: RkeyManager;
   packetRkey: Array<{ rkey: string; time: number; type: number; ttl: bigint; }> | undefined;
   private fetchRkeyFailures: number = 0;
   private readonly MAX_RKEY_FAILURES: number = 8;
@@ -29,12 +27,6 @@ export class NTQQFileApi {
   constructor (context: InstanceContext, core: SnowCatCore) {
     this.context = context;
     this.core = core;
-    this.rkeyManager = new RkeyManager([
-      'http://ss.xingzhige.com/music_card/rkey',
-      'https://secret-service.bietiaop.com/rkeys',
-    ],
-    this.context.logger
-    );
   }
 
   private async fetchRkeyWithRetry () {
@@ -342,9 +334,8 @@ export class NTQQFileApi {
 
     try {
       if (this.core.apis.PacketApi.packetStatus) {
-        const rkey_expired_private = !this.packetRkey || (this.packetRkey[0] && this.packetRkey[0].time + Number(this.packetRkey[0].ttl) < Date.now() / 1000);
-        const rkey_expired_group = !this.packetRkey || (this.packetRkey[0] && this.packetRkey[0].time + Number(this.packetRkey[0].ttl) < Date.now() / 1000);
-        if (rkey_expired_private || rkey_expired_group) {
+        const now = Date.now() / 1000;
+        if (!this.packetRkey || this.packetRkey.some(item => item.time + Number(item.ttl) < now)) {
           this.packetRkey = await this.fetchRkeyWithRetry();
         }
         if (this.packetRkey && this.packetRkey.length > 0) {
@@ -354,20 +345,10 @@ export class NTQQFileApi {
         }
       }
     } catch (error: unknown) {
-      this.context.logger.logDebug('获取native.rkey失败', (error as Error).message);
+      this.context.logger.logWarn('获取 native rkey 失败，图片链接将使用内置 fallback rkey', (error as Error).message);
     }
 
-    if (!rkeyData.online_rkey) {
-      try {
-        const tempRkeyData = await this.rkeyManager.getRkey();
-        rkeyData.group_rkey = tempRkeyData.group_rkey;
-        rkeyData.private_rkey = tempRkeyData.private_rkey;
-        rkeyData.online_rkey = tempRkeyData.expired_time > Date.now() / 1000;
-      } catch (error: unknown) {
-        this.context.logger.logDebug('获取remote.rkey失败', (error as Error).message);
-      }
-    }
-    // 进行 fallback.rkey 模式
+    // rkey 只从本账号的 QQ 会话取；拿不到时走内置 fallback.rkey，不向第三方服务请求
     return rkeyData;
   }
 
