@@ -1,5 +1,4 @@
-import crypto from 'crypto';
-import { scryptSync, randomBytes, timingSafeEqual } from 'crypto';
+import crypto, { timingSafeEqual } from 'crypto';
 import store from 'snowcat-common/src/store';
 import type { WebUiCredentialJson, WebUiCredentialInnerJson } from '@/snowcat-webui-backend/src/types';
 
@@ -20,6 +19,7 @@ export class AuthHelper {
     if (envKey && envKey.length >= 16) return envKey;
     return crypto.randomBytes(32).toString('hex');
   })();
+
   private static readonly MAX_CREDENTIAL_VALID_SECONDS = 3600;
 
   public static getSecretKey (): string {
@@ -82,7 +82,7 @@ export class AuthHelper {
     const createdTimeSeconds = Math.floor(Number(credentialJson.Data.CreatedTime));
     const timeDifferenceSeconds = currentTimeSeconds - createdTimeSeconds;
     const isWithinOneHour = timeDifferenceSeconds >= 0 && timeDifferenceSeconds <= AuthHelper.MAX_CREDENTIAL_VALID_SECONDS;
-    return isWithinOneHour && safeEqual(credentialJson.Data.HashEncoded, AuthHelper.generatePasswordHash(token));
+    return isWithinOneHour && AuthHelper.verifyTokenHash(token, credentialJson.Data.HashEncoded);
   }
 
   /**
@@ -111,39 +111,22 @@ export class AuthHelper {
   }
 
   /**
-     * 生成密码Hash（scrypt，随机盐，N=16384 r=8 p=1）。
-     * 存储格式: scrypt$<saltHex>$<hashHex>
-     * @param password 密码
-     * @returns 生成的Hash值（含盐与参数，可自校验）
+     * 计算 token 的线上哈希。前端登录提交的就是这个值（见 webui-frontend webui_manager），
+     * 凭证里签名的也是它，因此它是确定性的，不能加随机盐。
+     * @param token WebUI token 明文
+     * @returns SHA-256(token + '.napcat') 的 hex
      */
-  public static generatePasswordHash (password: string): string {
-    const salt = randomBytes(16);
-    const hash = scryptSync(password, salt, 32, { N: 16384, r: 8, p: 1 });
-    return `scrypt$${salt.toString('hex')}$${hash.toString('hex')}`;
+  public static hashToken (token: string): string {
+    return crypto.createHash('sha256').update(token + '.napcat').digest('hex');
   }
 
   /**
-     * 对比密码和Hash值。
-     * 兼容两种输入：
-     *  - 新格式 scrypt$<saltHex>$<hashHex>（逐盐校验，恒定时间比较）
-     *  - 旧格式 单轮 SHA-256 hex（历史凭证，仅供校验，不用于生成）
-     * @param password 密码
-     * @param hash Hash值
-     * @returns 布尔值，表示密码是否匹配Hash值
+     * 常量时间校验提交的哈希是否对应 token。
+     * @param token WebUI token 明文
+     * @param hash 客户端提交 / 凭证内携带的哈希
+     * @returns 是否匹配
      */
-  public static comparePasswordHash (password: string, hash: string): boolean {
-    if (hash.startsWith('scrypt$')) {
-      const parts = hash.split('$');
-      if (parts.length !== 3) return false;
-      const salt = Buffer.from(parts[1] ?? '', 'hex');
-      const expected = Buffer.from(parts[2] ?? '', 'hex');
-      if (salt.length !== 16 || expected.length !== 32) return false;
-      const actual = scryptSync(password, salt, 32, { N: 16384, r: 8, p: 1 });
-      return timingSafeEqual(actual, expected);
-    }
-    // 兼容历史数据：旧版单轮 SHA-256(password + '.napcat')
-    // 老凭证仍可通过校验（不丢功能语义），升级后建议改密码以迁移到 scrypt。
-    const legacy = crypto.createHash('sha256').update(password + '.napcat').digest('hex');
-    return safeEqual(legacy, hash);
+  public static verifyTokenHash (token: string, hash: string): boolean {
+    return safeEqual(AuthHelper.hashToken(token), hash);
   }
 }

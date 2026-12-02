@@ -30,7 +30,7 @@ export const LoginHandler: RequestHandler = async (req, res) => {
     return sendError(res, 'Server token not initialized');
   }
   // 验证初始token hash是否等于提交的token hash
-  if (!AuthHelper.comparePasswordHash(initialToken, hash)) {
+  if (!AuthHelper.verifyTokenHash(initialToken, hash)) {
     return sendError(res, 'token is invalid');
   }
 
@@ -271,7 +271,7 @@ export const VerifyPasskeyAuthenticationHandler: RequestHandler = async (req, re
       if (!initialToken) {
         return sendError(res, 'Server token not initialized');
       }
-      const signCredential = Buffer.from(JSON.stringify(AuthHelper.signCredential(AuthHelper.generatePasswordHash(initialToken)))).toString('base64');
+      const signCredential = Buffer.from(JSON.stringify(AuthHelper.signCredential(AuthHelper.hashToken(initialToken)))).toString('base64');
       return sendSuccess(res, {
         Credential: signCredential,
       });
