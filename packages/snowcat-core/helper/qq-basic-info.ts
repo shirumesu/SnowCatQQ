@@ -58,14 +58,15 @@ export class QQBasicInfoWrapper {
     return currentBuild >= parseInt(buildStr);
   }
 
-  // 此方法不要直接使用
+  // 此方法不要直接使用。格式与 appid.json 一致：V1_<平台>_NQ_<版本>_<构建号>_GW_B
   getQUAFallback () {
     const platformMapping: Partial<Record<NodeJS.Platform, string>> = {
-      win32: `V1_WIN_${this.getFullQQVersion()}_${this.getQQBuildStr()}_GW_B`,
-      darwin: `V1_MAC_${this.getFullQQVersion()}_${this.getQQBuildStr()}_GW_B`,
-      linux: `V1_LNX_${this.getFullQQVersion()}_${this.getQQBuildStr()}_GW_B`,
+      win32: 'WIN',
+      darwin: 'MAC',
+      linux: 'LNX',
     };
-    return platformMapping[systemPlatform] ?? (platformMapping.win32)!;
+    const platform = platformMapping[systemPlatform] ?? platformMapping.win32;
+    return `V1_${platform}_NQ_${this.getFullQQVersion().replace('-', '_')}_GW_B`;
   }
 
   getAppIdFallback () {
