@@ -8,6 +8,7 @@ import { webUiRuntimePort } from '@/snowcat-webui-backend/index';
 import { createProcessManager, type IProcessManager, type IWorkerProcess } from './process-api';
 import path from 'path';
 import fs from 'fs';
+import { execSync } from 'child_process';
 import { fileURLToPath } from 'url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -102,49 +103,13 @@ function forceKillProcess (pid: number): void {
     // SIGKILL 失败，在 Windows 上使用 taskkill 兜底
     if (process.platform === 'win32') {
       try {
-        require('child_process').execSync(`taskkill /F /PID ${pid}`, { stdio: 'ignore' });
+        execSync(`taskkill /F /PID ${pid}`, { stdio: 'ignore' });
       } catch {
         logger.logError(`[SnowCat] [Process] 强制终止进程失败: PID ${pid}`);
       }
     } else {
       logger.logError('[SnowCat] [Process] 强制终止进程失败:', error);
     }
-  }
-}
-
-/**
- * 清理进程树中的残留子进程（Electron 模式专用）
- * 排除当前主进程和新 worker 进程
- */
-async function cleanupOrphanedProcesses (excludePids: number[]): Promise<void> {
-  if (!isElectron) return;
-
-  try {
-    // 使用 Electron 的 app.getAppMetrics() 获取所有相关进程
-    // @ts-ignore - electron 运行时存在但类型声明可能缺失
-    const electron = await import('electron');
-    if (electron.app && typeof electron.app.getAppMetrics === 'function') {
-      const metrics = electron.app.getAppMetrics();
-      const mainPid = process.pid;
-
-      for (const metric of metrics) {
-        const pid = metric.pid;
-        // 排除主进程、新 worker 进程和明确排除的 PID
-        if (pid === mainPid || excludePids.includes(pid)) {
-          continue;
-        }
-        // 尝试终止残留进程
-        try {
-          process.kill(pid, 'SIGTERM');
-          logger.log(`[SnowCat] [Process] 已清理残留进程: PID ${pid} (${metric.type})`);
-        } catch {
-          // 进程可能已经不存在，忽略错误
-        }
-      }
-    }
-  } catch (error) {
-    // Electron API 不可用或出错，静默忽略
-    logger.logDebug?.('[SnowCat] [Process] 清理残留进程时出错:', error);
   }
 }
 
@@ -200,13 +165,9 @@ export async function restartWorker (secretKey?: string, port?: number): Promise
   await new Promise(resolve => setTimeout(resolve, 3000));
 
   // 5. 启动新进程（重启模式不传递快速登录参数，传递密钥和端口）
+  // 不要在这里按 app.getAppMetrics() 清"残留进程"：旧 worker 在上一步已确认退出，
+  // 列表里剩下的是 Electron 自己的 GPU / 网络服务 / QQ 渲染进程，杀掉会拖垮整个 QQ。
   await startWorker(false, secretKey, port);
-
-  // 6. Electron 模式下清理可能残留的子进程
-  if (isElectron && currentWorker?.pid) {
-    const excludePids = [process.pid, currentWorker.pid];
-    await cleanupOrphanedProcesses(excludePids);
-  }
 
   isRestarting = false;
 }
