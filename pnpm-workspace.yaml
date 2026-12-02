@@ -1,2 +1,13 @@
 packages:
   - packages/*
+# pnpm >= 11 refuses dependency build scripts unless listed here (pnpm 9 in CI runs them all).
+# node-pty: snowcat-pty only reuses its TS sources; the native binaries ship in snowcat-native/pty.
+# ttf2woff2: only used by the optional fontmin script and falls back to its JS build.
+allowBuilds:
+  '@heroui/shared-utils': true
+  '@homebridge/node-pty-prebuilt-multiarch': false
+  '@swc/core': true
+  esbuild: true
+  sharp: true
+  ttf2woff2: false
+  unrs-resolver: true
